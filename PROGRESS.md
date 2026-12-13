@@ -399,6 +399,15 @@ unilaterally:
 
 ## Changelog
 
+- **2026-12-13 — Server-side redaction at ingestion (branch `feat/collector-redaction`, not
+  deployed).** `POST /api/v1/logs` now redacts every entry before storage (`src/utils/redact.js`,
+  rules mirror `@bevingh/telemetry` ≥ 0.2.2 plus `Bearer`/`Basic` strings and `error.stack`),
+  so a stale 0.2.0 client or hand-rolled shipper can no longer get credentials stored. Bodies
+  are redacted, not dropped (AcademicX runs `includeBodies: true` with its own key policy);
+  `LOG_REDACT_DROP_BODIES=true` drops them. Fails closed. Local copy of the rules rather than
+  importing telemetry (ESM-only devDependency; Docker installs prod deps only). Existing data
+  is **not** touched: `scripts/scrub-logs.js` + `docs/LOG_SCRUB_RUNBOOK.md` (dry-run default,
+  counts only, never run). Stored raw logs also age out via the 7-day TTL. Tests: 78 → 87.
 - **2026-09-24 — `client/log-shipper.js` 2.0 (security fix).** 1.x's `middleware()`
   shipped raw `req.headers`, `req.body` and the response body, and its SIGINT/SIGTERM
   handlers called `process.exit(0)` from inside a library. Rewritten as a
