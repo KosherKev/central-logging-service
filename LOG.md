@@ -323,3 +323,23 @@ LogPulse Analytics already expects these surfaces. Server gaps closed so traffic
 - Multi-instance: post health from 2–3 `instanceId`s → `instanceCount ≥ 2`.
 - Auth: same flat key as other log/metrics reads; missing/wrong key → 401 via existing middleware.
 - PR-24 fields (`appId`, `health`, `metrics`, `metricsReportedAt`) unchanged for older clients; new fields additive.
+
+---
+
+## 2026-12-13 — Server-side redaction at log ingestion
+
+### Why
+
+`@bevingh/telemetry` 0.2.0 and `client/log-shipper.js` 1.x shipped raw headers, bodies and tokens, and the collector stored whatever arrived. Client fixes (0.2.1/0.2.2, shipper 2.0) only protect clients that are upgraded.
+
+### What
+
+- `src/utils/redact.js` — same rules as telemetry ≥ 0.2.2 `redactLogEntry` (credential headers, credential-named keys at any depth, sensitive URL params, JWT-shaped strings) plus `Bearer`/`Basic` tokens in free text and `error.stack`. Local CJS copy: telemetry is ESM-only and a devDependency, and the Dockerfile installs production deps only.
+- `POST /api/v1/logs` redacts every validated entry before `insertMany`; fails closed (500, nothing stored) if redaction throws. Auth, batch limit, rate limit and response shape unchanged.
+- Bodies are redacted, not dropped. Optional env: `LOG_REDACT_DROP_BODIES`, `LOG_REDACT_EXTRA_KEYS`, `LOG_REDACT_EXTRA_HEADERS`.
+- `scripts/scrub-logs.js` + `docs/LOG_SCRUB_RUNBOOK.md` — dry-run-by-default scrub of stored logs, counts only. Not run.
+
+### Tests
+
+`tests/logsRedaction.test.js` (stale payload, clean payload unchanged, mixed batch, env options, per-user filter), `tests/scrubLogs.test.js`.
+

@@ -6,6 +6,7 @@ const logger = require('../utils/logger');
 const apiKeyAuth = require('../middleware/apiKeyAuth');
 const rateLimit = require('../middleware/rateLimit');
 const { validateLogBatch } = require('../middleware/validation');
+const { redactLogEntry, buildOptions } = require('../utils/redact');
 const {
   normalizeErrorMessage,
   fingerprintError,
@@ -23,8 +24,21 @@ const requireLogsWrite = apiKeyAuth('logs:write');
  */
 router.post('/', requireLogsWrite, rateLimit, validateLogBatch, async (req, res) => {
   try {
-    const { logs } = req.validatedData;
-    
+    const { logs: rawLogs } = req.validatedData;
+
+    // Redact BEFORE anything is stored. Fail closed: if an entry cannot be
+    // redacted the whole batch is rejected rather than stored raw.
+    const redactOptions = buildOptions();
+    let logs;
+    try {
+      logs = rawLogs.map((entry) => redactLogEntry(entry, redactOptions));
+    } catch (redactError) {
+      logger.error('Log redaction failed; batch rejected', {
+        error: { message: redactError.message }
+      });
+      return res.status(500).json({ success: false, error: 'Failed to store logs' });
+    }
+
     // Insert logs in batch
     const insertedLogs = await Log.insertMany(logs, { ordered: false });
     

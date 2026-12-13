@@ -543,6 +543,7 @@ Alias: `POST /jobs/archive` (same handler).
 - Legacy flat `API_KEYS` env list still accepted as a migration-only fallback (`logs:read`/`logs:write`/`metrics:read`, never `metrics:write`) — see "Authentication" above
 - `/admin/keys` (provisioning) is guarded by a separate `ADMIN_SETUP_TOKEN` bearer, a higher trust tier than app-level keys
 - Rate limiting to prevent abuse
+- Ingestion redaction: `POST /api/v1/logs` redacts credential headers, credential-named keys (any depth), sensitive URL params and JWT-shaped strings in every entry *before* storage, whatever the client sent. Bodies are kept but redacted (`LOG_REDACT_DROP_BODIES=true` drops them). Scrubbing already-stored data: `docs/LOG_SCRUB_RUNBOOK.md`
 - Input validation with Joi (`metrics` object left free-form by design)
 - Helmet.js security headers
 - CORS configuration
