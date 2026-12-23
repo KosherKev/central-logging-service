@@ -8,6 +8,10 @@
 
 ## Status Snapshot
 
+- **2026-12-23 (branch `fix/cls-cheap-key-rejection`, not deployed):** cheap API-key
+  rejection + auth cache (`af5a1c6`). Unknown keys cost 0 bcrypt compares once rows carry
+  a fingerprint; accepted keys are verified once per 30 s. Needs deploy by Kevin; test
+  suite 94 -> 105. See Changelog.
 - **Phase**: No formal phase numbering exists in this repo (unlike LogPulse's Phase-N
   system) — work has shipped as a sequence of dated PRs described in `LOG.md`. The last
   *feature* PR was application-side error-group aggregation with improved
@@ -76,6 +80,14 @@
   availability here should be assumed normal for this machine.
 
 ## Decisions log
+
+- **2026-12-23** — Auth cache TTL is 30 s (candidates and verified keys), 60 s for
+  unknown keys, in-memory per instance, bounded to 1000 entries. Revoke/rotate/create
+  clear it at once on the handling instance; the other (max 2) instance or the CLI
+  converge within 30 s. Chosen because a revoke taking up to 30 s on a log-ingest API is
+  acceptable and the bcrypt cost it removes (~270 ms CPU per compare on 1 vCPU) is the
+  bill. Keys get a non-secret SHA-256 fingerprint as a pre-filter; bcrypt remains the
+  authority and always confirms before a key is cached or accepted.
 
 Consolidated from `LOG.md`'s dated dev-log entries (the most reliable source — dates
 verified against the commits they describe), `docs/METRICS_READ_CONTRACT.md`, and
@@ -398,6 +410,16 @@ unilaterally:
   formally parked — no work has landed on either in ~8 weeks.
 
 ## Changelog
+
+- **2026-12-23 — Cheap key rejection (`af5a1c6`, branch `fix/cls-cheap-key-rejection`, not
+  deployed).** `apiKeyAuth` now: malformed key -> no work; positive/negative digest cache;
+  fingerprint pre-filter (`testFingerprint`/`liveFingerprint`, set on create/rotate,
+  lazily backfilled on first successful match for existing rows); candidate list cached;
+  concurrent identical keys coalesced; `lastUsedAt` write throttled to 1 per 5 min per app.
+  Local bench (5 keys, cost 12): unknown key 1380 ms -> ~20 ms (0 compares) once
+  fingerprinted, repeat unknown 0 ms; valid key 1350 ms -> 270 ms first, 0 ms after.
+  Tests 94 -> 105 (`tests/apiKeyAuthCache.test.js`). Env: `AUTH_CACHE_TTL_MS`,
+  `AUTH_NEG_CACHE_TTL_MS`.
 
 - **2026-12-13 — Server-side redaction at ingestion (branch `feat/collector-redaction`, not
   deployed).** `POST /api/v1/logs` now redacts every entry before storage (`src/utils/redact.js`,
