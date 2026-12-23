@@ -36,6 +36,11 @@ const apiKeyCandidateSchema = new mongoose.Schema({
     type: String,
     required: false
   },
+  // Non-secret SHA-256 hex of the raw key (256-bit random, so not guessable).
+  // Lets auth skip bcrypt for keys that cannot match; the hash stays the
+  // authority. Backfilled lazily for rows created before this field existed.
+  testFingerprint: { type: String, required: false },
+  liveFingerprint: { type: String, required: false },
   createdAt: {
     type: Date,
     default: Date.now

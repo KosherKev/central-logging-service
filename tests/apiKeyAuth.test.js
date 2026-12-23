@@ -25,6 +25,7 @@ jest.mock('../src/config', () => ({
 
 const ApiKeyCandidate = require('../src/models/ApiKeyCandidate');
 const apiKeyAuth = require('../src/middleware/apiKeyAuth');
+const authCache = require('../src/services/apiKeyCache');
 
 function mockRes() {
   const res = {};
@@ -51,6 +52,7 @@ describe('apiKeyAuth — DB-backed scoped keys', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    authCache.invalidate();
     ApiKeyCandidate.findOneAndUpdate.mockResolvedValue({});
   });
 
@@ -122,6 +124,7 @@ describe('apiKeyAuth — DB-backed scoped keys', () => {
 describe('apiKeyAuth — legacy flat API_KEYS fallback', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    authCache.invalidate();
     mockFindCandidates([]);
   });
 

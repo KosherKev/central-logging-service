@@ -3,6 +3,46 @@ const config = require('../config');
 const logger = require('../utils/logger');
 const apiKeyService = require('../services/apiKeyService');
 const log403 = require('../utils/log403');
+const authCache = require('../services/apiKeyCache');
+
+/**
+ * Resolve a raw key to { subjectId, environment } or null, as cheaply as is
+ * safe. Order: positive cache -> negative cache -> fingerprint pre-filter ->
+ * bcrypt on the (usually 0 or 1) remaining candidates. A match is ALWAYS
+ * confirmed by bcrypt.compare via matchApiKey before it is ever cached, so
+ * nothing is accepted that the old path would not have accepted. Concurrent
+ * identical keys share one verification.
+ */
+async function resolveKey(rawKey, matchApiKey, parseApiKeyEnvironment) {
+  const environment = parseApiKeyEnvironment(rawKey);
+  if (!environment) return null; // malformed: no DB, no bcrypt
+
+  const d = authCache.digest(rawKey);
+  const hit = authCache.getPositive(d);
+  if (hit) return { subjectId: hit.subjectId, environment: hit.environment };
+  if (authCache.isNegative(d)) return null;
+
+  return authCache.coalesce(d, async () => {
+    const candidates = await authCache.getCandidates(() => apiKeyService.findAuthCandidates());
+    const fpField = environment === 'test' ? 'testFingerprint' : 'liveFingerprint';
+    // Keep candidates whose fingerprint equals ours, plus legacy rows that have
+    // no fingerprint yet (they still need the full compare). A row with a
+    // DIFFERENT fingerprint was written together with its hash from another
+    // raw key, so it cannot match this one.
+    const eligible = candidates.filter((c) => !c[fpField] || c[fpField] === d);
+    const match = await matchApiKey(rawKey, eligible, bcrypt.compare);
+    if (!match) {
+      authCache.setNegative(d);
+      return null;
+    }
+    authCache.setPositive(d, match);
+    const row = eligible.find((c) => c.subjectId === match.subjectId);
+    if (row && !row[fpField]) {
+      apiKeyService.backfillFingerprint(match.subjectId, environment, d);
+    }
+    return match;
+  });
+}
 
 /**
  * Scopes the legacy flat API_KEYS list is allowed to satisfy — exactly the
@@ -40,13 +80,18 @@ function apiKeyAuth(requiredScope) {
         });
       }
 
-      const { matchApiKey } = await loadAuthModule();
-      const candidates = await apiKeyService.findAuthCandidates();
-      const match = await matchApiKey(rawKey, candidates, bcrypt.compare);
+      const { matchApiKey, parseApiKeyEnvironment } = await loadAuthModule();
+      const match = await resolveKey(rawKey, matchApiKey, parseApiKeyEnvironment);
 
       if (match) {
+        const candidates = await authCache.getCandidates(() => apiKeyService.findAuthCandidates());
         const candidate = candidates.find((c) => c.subjectId === match.subjectId);
         const scopes = candidate?.scopes || [];
+        if (!candidate) {
+          // Matched a cached entry whose row is gone/revoked in the fresh list.
+          log403(req, 'invalid_key', { requiredScope });
+          return res.status(403).json({ success: false, error: 'Invalid API key.' });
+        }
         if (!scopes.includes(requiredScope)) {
           log403(req, 'scope_missing', {
             requiredScope,
@@ -59,7 +104,9 @@ function apiKeyAuth(requiredScope) {
           });
         }
 
-        apiKeyService.touchLastUsed(match.subjectId);
+        if (authCache.shouldTouch(match.subjectId)) {
+          apiKeyService.touchLastUsed(match.subjectId);
+        }
         req.apiKeyAppId = match.subjectId;
         req.apiKeyEnvironment = match.environment;
         // Back-compat aliases for the metrics routes' existing app-scope check

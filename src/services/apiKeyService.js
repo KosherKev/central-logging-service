@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const ApiKeyCandidate = require('../models/ApiKeyCandidate');
 const generateRawKey = require('../utils/generateRawKey');
+const authCache = require('./apiKeyCache');
 
 const BCRYPT_COST = 12;
 
@@ -58,10 +59,12 @@ async function createKey({ appId, label, scopes, environment = 'live' }) {
   if (wantsTest) {
     rawKeys.test = generateRawKey('test');
     update.$set.testHash = await bcrypt.hash(rawKeys.test, BCRYPT_COST);
+    update.$set.testFingerprint = authCache.digest(rawKeys.test);
   }
   if (wantsLive) {
     rawKeys.live = generateRawKey('live');
     update.$set.liveHash = await bcrypt.hash(rawKeys.live, BCRYPT_COST);
+    update.$set.liveFingerprint = authCache.digest(rawKeys.live);
   }
   // Un-revoke on (re)creation — issuing a new key for a previously revoked
   // app should make it live again, not stay silently dead.
@@ -71,6 +74,7 @@ async function createKey({ appId, label, scopes, environment = 'live' }) {
     upsert: true,
     new: true
   });
+  authCache.invalidate();
 
   return { appId, label, scopes: normalizedScopes, rawKeys };
 }
@@ -109,6 +113,7 @@ async function revokeKey(appId) {
     candidate.revokedAt = new Date();
     await candidate.save();
   }
+  authCache.invalidate();
   return { appId, revoked: true, revokedAt: candidate.revokedAt };
 }
 
@@ -130,23 +135,41 @@ async function rotateKey(appId, environment) {
   const hash = await bcrypt.hash(rawKey, BCRYPT_COST);
   if (environment === 'test') {
     candidate.testHash = hash;
+    candidate.testFingerprint = authCache.digest(rawKey);
   } else {
     candidate.liveHash = hash;
+    candidate.liveFingerprint = authCache.digest(rawKey);
   }
   await candidate.save();
+  authCache.invalidate();
 
   return { appId, environment, rawKey };
 }
 
 /**
- * Candidates apiKeyAuth matches against — excludes revoked rows so a
- * revoked key stops authenticating on its very next request, with no
- * redeploy or cache to invalidate.
+ * Candidates apiKeyAuth matches against — excludes revoked rows. Read
+ * straight from the DB (uncached); apiKeyAuth caches it for the short TTL in
+ * apiKeyCache.js, and revoke/rotate/create invalidate that cache.
+ * The fingerprint fields are a non-secret SHA-256 of the raw key, used only
+ * to skip bcrypt for keys that cannot match. Rows created before this field
+ * existed have none and are backfilled the first time their key matches.
  */
 async function findAuthCandidates() {
   return ApiKeyCandidate.find({ revokedAt: null })
-    .select('subjectId scopes testHash liveHash')
+    .select('subjectId scopes testHash liveHash testFingerprint liveFingerprint')
     .lean();
+}
+
+/** Best-effort backfill of a missing fingerprint after a verified bcrypt match. */
+function backfillFingerprint(appId, environment, fingerprint) {
+  const field = environment === 'test' ? 'testFingerprint' : 'liveFingerprint';
+  try {
+    Promise.resolve(
+      ApiKeyCandidate.updateOne({ subjectId: appId }, { $set: { [field]: fingerprint } })
+    ).catch(() => {});
+  } catch {
+    // never affect the request
+  }
 }
 
 /** Fire-and-forget — never let this slow down or fail the request it's attached to. */
@@ -168,5 +191,6 @@ module.exports = {
   revokeKey,
   rotateKey,
   findAuthCandidates,
+  backfillFingerprint,
   touchLastUsed
 };
