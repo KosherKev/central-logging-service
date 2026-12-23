@@ -3,6 +3,7 @@ const router = express.Router();
 const Metric = require('../models/Metric');
 const logger = require('../utils/logger');
 const apiKeyAuth = require('../middleware/apiKeyAuth');
+const log403 = require('../utils/log403');
 const rateLimit = require('../middleware/rateLimit');
 const { validateHealthReport, validateMetricsReport } = require('../middleware/validation');
 
@@ -18,6 +19,7 @@ const requireMetricsWrite = apiKeyAuth('metrics:write');
  */
 function enforceAppScope(req, res) {
   if (req.body.appId !== req.telemetryAppId) {
+    log403(req, 'app_id_mismatch', { matchedSubjectId: req.telemetryAppId ?? null });
     res.status(403).json({
       success: false,
       error: 'API key is not authorized for this appId.'

@@ -560,3 +560,17 @@ unilaterally:
   `DEPLOYMENT.md`'s still-live GCS/Cloud-Scheduler narrative beyond what
   the 2026-09-15 onboarding-smoothing pass already fixed — Kevin's answer
   named this specific file pair, not a broader doc audit.
+- **2026-12-23 (task C-1 — 403 diagnostics)** — ~85% of CLS requests are
+  403s (~1.9 s billed each). Added `src/utils/log403.js`: every 403 from
+  `apiKeyAuth` (invalid key, scope missing, legacy key on non-legacy scope)
+  and `enforceAppScope` (app id mismatch) now emits one structured warn
+  line `auth 403 rejected` with `reason`, `route`, `claimedAppId`,
+  `sourceIp`, `userAgent`, and either `matchedSubjectId` or a key prefix
+  of at most 4 characters — never full keys, bodies or headers. Behaviour
+  and response bodies unchanged. Tests: `tests/auth403Diagnostics.test.js`;
+  `npm test` 94/94. **Not deployed, not verified in production** — the
+  sender is still unidentified until Kevin deploys and reads the new log
+  line. Finding for C-3: an unknown but well-formed (`sk_live_`/`sk_test_`)
+  key costs one sequential bcrypt (cost 12, ~300 ms each locally)
+  compare per candidate row in `matchApiKey`, which explains ~1.9 s per
+  403; a malformed key returns immediately.

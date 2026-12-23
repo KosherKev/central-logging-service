@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const config = require('../config');
 const logger = require('../utils/logger');
 const apiKeyService = require('../services/apiKeyService');
+const log403 = require('../utils/log403');
 
 /**
  * Scopes the legacy flat API_KEYS list is allowed to satisfy — exactly the
@@ -47,6 +48,11 @@ function apiKeyAuth(requiredScope) {
         const candidate = candidates.find((c) => c.subjectId === match.subjectId);
         const scopes = candidate?.scopes || [];
         if (!scopes.includes(requiredScope)) {
+          log403(req, 'scope_missing', {
+            requiredScope,
+            matchedSubjectId: match.subjectId,
+            keyEnvironment: match.environment
+          });
           return res.status(403).json({
             success: false,
             error: `API key is not authorized for scope "${requiredScope}".`
@@ -71,6 +77,7 @@ function apiKeyAuth(requiredScope) {
       // consumer holds a DB-backed key — see PHASE_25_SPEC.md Step 3.
       if (config.auth.apiKeys.includes(rawKey)) {
         if (!LEGACY_FALLBACK_SCOPES.includes(requiredScope)) {
+          log403(req, 'legacy_key_scope', { requiredScope });
           return res.status(403).json({
             success: false,
             error: `Legacy API key is not authorized for scope "${requiredScope}". Provision a scoped key via /admin/keys.`
@@ -87,6 +94,7 @@ function apiKeyAuth(requiredScope) {
         return next();
       }
 
+      log403(req, 'invalid_key', { requiredScope });
       return res.status(403).json({
         success: false,
         error: 'Invalid API key.'
